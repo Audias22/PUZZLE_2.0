@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>8-Puzzle A*</title>
+<link href="https://fonts.googleapis.com/css2?family=VT323&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: #0a0a08;
+  color: #c8f5a0;
+  font-family: 'VT323', monospace;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px 12px 40px;
+  position: relative;
+}
+
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0px, transparent 3px,
+    rgba(0,0,0,0.18) 3px, rgba(0,0,0,0.18) 4px
+  );
+  pointer-events: none; z-index: 999;
+}
+body::after {
+  content: '';
+  position: fixed; inset: 0;
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,0.7) 100%);
+  pointer-events: none; z-index: 998;
+}
+
+@keyframes flicker { 0%,100%{opacity:1} 92%{opacity:1} 93%{opacity:.85} 94%{opacity:1} }
+.screen { animation: flicker 6s infinite; width:100%; max-width:860px; display:flex; flex-direction:column; align-items:center; }
+
+.terminal {
+  width: 100%;
+  border: 2px solid #4aaa20;
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px #1a3a08, 0 0 18px rgba(74,200,30,.25), 0 0 60px rgba(74,200,30,.08);
+}
+
+.term-titlebar {
+  background: #1a2e0a;
+  border-bottom: 1px solid #3a7a18;
+  padding: 6px 14px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.term-dots { display:flex; gap:6px; }
+.term-dots span { width:11px; height:11px; border-radius:50%; background:#2a4a14; border:1px solid #3a6a1a; }
+.term-title { font-family:'VT323',monospace; font-size:1.1rem; letter-spacing:.12em; color:#6acc30; }
+.term-corner { font-size:.8rem; color:#3a6a1a; font-family:'VT323',monospace; }
+
+.term-body {
+  background: #070a04;
+  padding: 20px 24px 24px;
+  display: flex; flex-direction: column; gap: 20px;
+}
+
+@keyframes blink { 0%,49%{opacity:1} 50%,100%{opacity:0} }
+.cursor { display:inline-block; width:10px; height:1.1em; background:#c8f5a0; animation:blink 1s infinite; vertical-align:middle; margin-left:3px; }
+
+.prompt-line {
+  font-size: 1.3rem; letter-spacing:.05em; color:#8af560; line-height:1;
+  display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+}
+.prompt-line .ps { color:#4a9a20; }
+.prompt-line .cmd { color:#c8f5a0; }
+
+/* ── Heuristic selector ── */
+.heuristic-selector {
+  display: flex; flex-direction: column; gap: 8px;
+  border: 1px solid #2a5010; padding: 12px 16px; background: #0d1a06;
+}
+.heuristic-title { font-size:.9rem; color:#4a9a20; letter-spacing:.1em; margin-bottom:4px; }
+.h-options { display:flex; gap:10px; flex-wrap:wrap; }
+
+.h-option {
+  display: flex; align-items: flex-start; gap:8px;
+  border: 1px solid #2a5010; padding: 10px 14px;
+  cursor: pointer; transition: all .15s; flex:1; min-width:200px;
+  background: #070a04;
+}
+.h-option:hover { border-color:#6acc30; background:#0d1a06; }
+.h-option.selected { border-color:#8af560; background:#111e08; }
+.h-option input[type=radio] { display:none; }
+
+.h-dot {
+  width:12px; height:12px; border-radius:50%;
+  border:2px solid #3a7a18; margin-top:3px; flex-shrink:0;
+  transition: all .15s;
+}
+.h-option.selected .h-dot { background:#8af560; border-color:#8af560; box-shadow:0 0 6px rgba(138,245,96,.5); }
+
+.h-name { font-size:1.05rem; color:#c8f5a0; letter-spacing:.05em; line-height:1; }
+.h-desc { font-size:.82rem; color:#4a8a20; margin-top:3px; line-height:1.3; font-family:'Courier Prime',monospace; }
+
+/* comparison bar */
+.h-compare {
+  display:flex; flex-direction:column; gap:6px;
+  border-top:1px solid #1a3a08; padding-top:12px;
+}
+.h-compare-title { font-size:.85rem; color:#4a9a20; letter-spacing:.08em; }
+.compare-row { display:flex; align-items:center; gap:10px; }
+.compare-label { font-size:.85rem; color:#4a8a20; width:140px; flex-shrink:0; font-family:'Courier Prime',monospace; }
+.compare-bar-bg { flex:1; height:10px; background:#0d1a06; border:1px solid #1a3a08; overflow:hidden; }
+.compare-bar-fill { height:100%; transition:width .4s; }
+.fill-man  { background:linear-gradient(90deg,#1a5010,#8af560); }
+.fill-mis  { background:linear-gradient(90deg,#103050,#5bc4f5); }
+.compare-val { font-size:.9rem; width:40px; text-align:right; font-family:'VT323',monospace; }
+.val-man { color:#8af560; }
+.val-mis { color:#5bc4f5; }
+
+.boards-row {
+  display: grid;
+  grid-template-columns: 1fr 200px 1fr;
+  gap: 0;
+  align-items: center;
+}
+
+.board-wrap { display:flex; flex-direction:column; align-items:center; gap:10px; }
+.board-label { font-size:1rem; letter-spacing:.15em; color:#4a9a20; text-align:center; }
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(3, 80px);
+  grid-template-rows: repeat(3, 80px);
+  gap: 3px;
+  background: #1a2e0a;
+  border: 1px solid #3a7a18;
+  padding: 3px;
+  box-shadow: 0 0 10px rgba(74,200,30,.15) inset;
+}
+
+.tile {
+  width:80px; height:80px;
+  display:flex; align-items:center; justify-content:center;
+  font-family:'VT323',monospace; font-size:2.8rem;
+  background:#0d1a06; border:1px solid #2a5010; color:#c8f5a0;
+  transition:all .2s;
+  text-shadow: 0 0 8px rgba(200,245,160,.6);
+  position:relative;
+}
+.tile.empty { background:#050805; border-color:#1a2e0a; box-shadow:none; text-shadow:none; }
+.tile.moved {
+  background:#152808; border-color:#8af560; color:#fff;
+  text-shadow: 0 0 14px #8af560, 0 0 30px rgba(138,245,96,.4);
+  box-shadow: 0 0 12px rgba(138,245,96,.3) inset;
+}
+.tile.misplaced-mark {
+  border-color:#5bc4f5; color:#a0d8f0;
+  text-shadow:0 0 8px rgba(91,196,245,.5);
+}
+
+.center-panel { display:flex; flex-direction:column; align-items:center; gap:14px; padding:0 10px; }
+.stat-block { background:#0d1a06; border:1px solid #2a5010; padding:10px 16px; width:100%; display:flex; flex-direction:column; gap:8px; }
+.stat-row { display:flex; justify-content:space-between; align-items:center; font-size:1rem; gap:8px; }
+.stat-key { color:#4a9a20; letter-spacing:.08em; white-space:nowrap; }
+.stat-val { color:#fff; font-size:1.2rem; text-shadow:0 0 6px rgba(200,245,160,.5); }
+.stat-val.blue { color:#5bc4f5; text-shadow:0 0 6px rgba(91,196,245,.4); }
+.big-arrow { font-size:2.5rem; color:#3a7a18; text-shadow:0 0 10px rgba(74,200,30,.3); line-height:1; }
+
+.controls { display:flex; flex-direction:column; gap:12px; align-items:flex-start; border-top:1px solid #1a3a08; padding-top:18px; }
+.ctrl-prompt { font-size:1rem; color:#4a9a20; letter-spacing:.05em; }
+.btn-row { display:flex; gap:8px; flex-wrap:wrap; }
+
+button {
+  font-family:'VT323',monospace; font-size:1.1rem; letter-spacing:.08em;
+  padding:6px 18px; background:#0d1a06; border:1px solid #3a7a18; color:#8af560;
+  cursor:pointer; transition:all .15s;
+}
+button::before { content:'['; margin-right:4px; color:#4a9a20; }
+button::after  { content:']'; margin-left:4px;  color:#4a9a20; }
+button:hover:not(:disabled) {
+  background:#152808; border-color:#8af560; color:#fff;
+  text-shadow:0 0 8px #8af560; box-shadow:0 0 10px rgba(138,245,96,.2);
+}
+button.primary { border-color:#8af560; color:#fff; text-shadow:0 0 8px rgba(200,245,160,.6); }
+button:disabled { opacity:.3; cursor:default; }
+
+.speed-line { display:flex; align-items:center; gap:10px; font-size:1rem; color:#4a9a20; }
+input[type=range] { -webkit-appearance:none; width:100px; height:4px; background:#1a3a08; border:1px solid #2a5010; outline:none; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:14px; height:14px; background:#8af560; cursor:pointer; box-shadow:0 0 6px rgba(138,245,96,.5); }
+
+.progress-wrap { width:100%; display:flex; flex-direction:column; gap:4px; }
+.progress-label { font-size:.9rem; color:#4a9a20; letter-spacing:.05em; }
+.progress-bar-bg { width:100%; height:12px; background:#0d1a06; border:1px solid #2a5010; overflow:hidden; }
+.progress-bar-fill { height:100%; width:0%; transition:width .3s; box-shadow:0 0 8px rgba(138,245,96,.4); }
+.progress-bar-fill.man { background:linear-gradient(90deg,#2a6010,#8af560); }
+.progress-bar-fill.mis { background:linear-gradient(90deg,#103050,#5bc4f5); }
+
+.log-section { border-top:1px solid #1a3a08; padding-top:16px; width:100%; }
+.log-title { font-size:1rem; color:#4a9a20; margin-bottom:8px; letter-spacing:.08em; }
+.log-tape { display:flex; flex-wrap:wrap; gap:4px; max-height:90px; overflow-y:auto; }
+.log-cell { font-size:.9rem; font-family:'VT323',monospace; padding:1px 7px; border:1px solid #1a3a08; color:#3a6a18; background:#070a04; white-space:nowrap; }
+.log-cell.done  { color:#4a8a20; border-color:#2a5010; }
+.log-cell.active { color:#c8f5a0; border-color:#6acc30; background:#0d1a06; text-shadow:0 0 6px rgba(200,245,160,.5); }
+.log-cell.active.mis-mode { color:#a0d8f0; border-color:#5bc4f5; text-shadow:0 0 6px rgba(91,196,245,.4); }
+
+.status-line { font-size:1.1rem; color:#6acc30; letter-spacing:.04em; border-top:1px solid #1a3a08; padding-top:10px; min-height:2em; }
+.status-line.ok { color:#c8f5a0; }
+
+::-webkit-scrollbar { width:6px; }
+::-webkit-scrollbar-track { background:#070a04; }
+::-webkit-scrollbar-thumb { background:#2a5010; }
+</style>
+</head>
+<body>
+<div class="screen">
+<div class="terminal">
+  <div class="term-titlebar">
+    <div class="term-dots"><span></span><span></span><span></span></div>
+    <span class="term-title">AGENTE_PUZZLE.EXE — v2.0</span>
+    <span class="term-corner">ALG: A* | HEURÍSTICAS: 2</span>
+  </div>
+
+  <div class="term-body">
+
+    <div class="prompt-line">
+      <span class="ps">root@agente:~$</span>
+      <span class="cmd">./puzzle --algoritmo a_estrella --heuristicas [manhattan|piezas_fuera]</span>
+      <span class="cursor"></span>
+    </div>
+
+    <!-- Heuristic selector -->
+    <div class="heuristic-selector">
+      <div class="heuristic-title">&gt; SELECCIONAR FUNCIÓN HEURÍSTICA H(n):</div>
+      <div class="h-options">
+        <label class="h-option selected" id="opt-man">
+          <input type="radio" name="heuristic" value="manhattan" checked>
+          <div class="h-dot"></div>
+          <div>
+            <div class="h-name">DISTANCIA MANHATTAN</div>
+            <div class="h-desc">Suma de pasos horizontales y verticales<br>que cada pieza necesita para llegar a su<br>posición correcta. H(n) admisible.</div>
+          </div>
+        </label>
+        <label class="h-option" id="opt-mis">
+          <input type="radio" name="heuristic" value="misplaced">
+          <div class="h-dot"></div>
+          <div>
+            <div class="h-name">PIEZAS FUERA DE LUGAR</div>
+            <div class="h-desc">Cuenta cuántas piezas no están en su<br>posición objetivo. Heurística más simple,<br>menos informada que Manhattan.</div>
+          </div>
+        </label>
+      </div>
+
+      <!-- live comparison bars -->
+      <div class="h-compare">
+        <div class="h-compare-title">&gt; COMPARACIÓN EN TIEMPO REAL:</div>
+        <div class="compare-row">
+          <span class="compare-label">Manhattan H(n)</span>
+          <div class="compare-bar-bg"><div class="compare-bar-fill fill-man" id="bar-man" style="width:0%"></div></div>
+          <span class="compare-val val-man" id="num-man">—</span>
+        </div>
+        <div class="compare-row">
+          <span class="compare-label">Piezas fuera</span>
+          <div class="compare-bar-bg"><div class="compare-bar-fill fill-mis" id="bar-mis" style="width:0%"></div></div>
+          <span class="compare-val val-mis" id="num-mis">—</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="boards-row">
+      <div class="board-wrap">
+        <div class="board-label">&gt; ESTADO_INICIAL</div>
+        <div class="board" id="board-start"></div>
+      </div>
+
+      <div class="center-panel">
+        <div class="stat-block">
+          <div class="stat-row"><span class="stat-key">PASO</span><span class="stat-val" id="val-paso">0</span></div>
+          <div class="stat-row"><span class="stat-key">TOTAL</span><span class="stat-val" id="val-total">—</span></div>
+          <div class="stat-row"><span class="stat-key">MOV</span><span class="stat-val" id="val-mov">—</span></div>
+          <div class="stat-row"><span class="stat-key">H(n)</span><span class="stat-val" id="val-h">—</span></div>
+          <div class="stat-row"><span class="stat-key">MODO</span><span class="stat-val blue" id="val-modo">MAN</span></div>
+        </div>
+        <div class="big-arrow">▼</div>
+      </div>
+
+      <div class="board-wrap">
+        <div class="board-label">&gt; ESTADO_ACTUAL</div>
+        <div class="board" id="board-current"></div>
+      </div>
+    </div>
+
+    <div class="progress-wrap">
+      <div class="progress-label">&gt; PROGRESO DE RESOLUCIÓN</div>
+      <div class="progress-bar-bg"><div class="progress-bar-fill man" id="progress"></div></div>
+    </div>
+
+    <div class="controls">
+      <div class="ctrl-prompt">&gt; COMANDOS DISPONIBLES:</div>
+      <div class="btn-row">
+        <button class="primary" id="btn-solve">RESOLVER</button>
+        <button id="btn-prev" disabled>ANTERIOR</button>
+        <button id="btn-next" disabled>SIGUIENTE</button>
+        <button id="btn-play" disabled>REPRODUCIR</button>
+        <button id="btn-reset">REINICIAR</button>
+      </div>
+      <div class="speed-line">
+        &gt; VELOCIDAD:
+        <input type="range" id="speed" min="80" max="900" value="450" step="50">
+        <span id="speed-label">450ms</span>
+      </div>
+    </div>
+
+    <div class="log-section">
+      <div class="log-title">&gt; SECUENCIA DE MOVIMIENTOS:</div>
+      <div class="log-tape" id="log"></div>
+    </div>
+
+    <div class="status-line" id="status">&gt; Selecciona una heurística y ejecuta [RESOLVER] para iniciar el agente.<span class="cursor"></span></div>
+
+  </div>
+</div>
+</div>
+
+<script>
+// ── Heurísticas ────────────────────────────────────────────────
+const GOAL = [0,1,2,3,4,5,6,7,8];
+const MOVES = { arriba:-3, abajo:+3, izquierda:-1, derecha:+1 };
+const LEFT_EDGE  = new Set([0,3,6]);
+const RIGHT_EDGE = new Set([2,5,8]);
+
+// H1: Distancia Manhattan
+function hManhattan(s) {
+  let d = 0;
+  for (let i = 0; i < 9; i++) {
+    if (s[i] === 0) continue;
+    const r1 = Math.floor(i/3),    c1 = i%3;
+    const r2 = Math.floor(s[i]/3), c2 = s[i]%3;
+    d += Math.abs(r1-r2) + Math.abs(c1-c2);
+  }
+  return d;
+}
+
+// H2: Piezas fuera de lugar
+function hMisplaced(s) {
+  let count = 0;
+  for (let i = 0; i < 9; i++) {
+    if (s[i] !== 0 && s[i] !== GOAL[i]) count++;
+  }
+  return count;
+}
+
+function getH(s) {
+  return currentHeuristic === 'manhattan' ? hManhattan(s) : hMisplaced(s);
+}
+
+// ── A* ─────────────────────────────────────────────────────────
+function neighbors(state) {
+  const res = [], pos = state.indexOf(0);
+  for (const [dir, delta] of Object.entries(MOVES)) {
+    const np = pos + delta;
+    if (np < 0 || np > 8) continue;
+    if (dir === 'izquierda' && LEFT_EDGE.has(pos))  continue;
+    if (dir === 'derecha'   && RIGHT_EDGE.has(pos)) continue;
+    const ns = [...state];
+    [ns[pos], ns[np]] = [ns[np], ns[pos]];
+    res.push({ state: ns, dir });
+  }
+  return res;
+}
+
+function aStar(start) {
+  const key = s => s.join(','), goalKey = key(GOAL);
+  let open = [{ f: getH(start), g: 0, state: start, path: [] }];
+  const vis = new Map();
+  while (open.length) {
+    open.sort((a,b) => a.f - b.f);
+    const { g, state, path } = open.shift();
+    const k = key(state);
+    if (vis.has(k) && vis.get(k) <= g) continue;
+    vis.set(k, g);
+    if (k === goalKey) return path;
+    for (const { state: ns, dir } of neighbors(state)) {
+      const ng = g + 1, nk = key(ns);
+      if (!vis.has(nk) || vis.get(nk) > ng)
+        open.push({ f: ng + getH(ns), g: ng, state: ns, path: [...path, { dir, state: ns }] });
+    }
+  }
+  return null;
+}
+
+// ── Estado global ──────────────────────────────────────────────
+const INITIAL = [7,2,4, 5,0,6, 8,3,1];
+let solution = null, step = 0, playing = false, playTimer = null;
+let currentHeuristic = 'manhattan';
+const getSpeed = () => 1000 - parseInt(document.getElementById('speed').value);
+
+// ── Render ─────────────────────────────────────────────────────
+function renderBoard(id, state, prev = null) {
+  const el = document.getElementById(id);
+  el.innerHTML = '';
+  state.forEach((val, i) => {
+    const t = document.createElement('div');
+    t.className = 'tile' + (val === 0 ? ' empty' : '');
+    if (prev && val !== 0 && prev[i] !== val) t.classList.add('moved');
+    // mark misplaced tiles in misplaced mode when no animation running
+    if (currentHeuristic === 'misplaced' && val !== 0 && val !== GOAL[i] && !t.classList.contains('moved'))
+      t.classList.add('misplaced-mark');
+    t.textContent = val === 0 ? '' : val;
+    el.appendChild(t);
+  });
+}
+
+function curState() { return (!solution || step === 0) ? INITIAL : solution[step-1].state; }
+function prState()  { return (!solution || step <= 1)  ? null      : solution[step-2].state; }
+
+function updateCompare(state) {
+  const mVal = hManhattan(state);
+  const pVal = hMisplaced(state);
+  const maxM = hManhattan(INITIAL) || 1;
+  const maxP = hMisplaced(INITIAL) || 1;
+  document.getElementById('bar-man').style.width = Math.round(mVal/maxM*100) + '%';
+  document.getElementById('bar-mis').style.width = Math.round(pVal/maxP*100) + '%';
+  document.getElementById('num-man').textContent = mVal;
+  document.getElementById('num-mis').textContent = pVal;
+}
+
+function updateUI() {
+  const cs = curState(), ps = prState();
+  renderBoard('board-current', cs, ps);
+  updateCompare(cs);
+
+  document.getElementById('val-paso').textContent = step;
+  document.getElementById('val-h').textContent    = getH(cs);
+  document.getElementById('val-modo').textContent = currentHeuristic === 'manhattan' ? 'MAN' : 'PIE';
+
+  if (solution) {
+    document.getElementById('val-total').textContent = solution.length;
+    document.getElementById('val-mov').textContent   = step > 0 ? solution[step-1].dir.toUpperCase() : '—';
+    document.getElementById('progress').style.width  = Math.round(step/solution.length*100) + '%';
+  }
+
+  // log
+  const isMis = currentHeuristic === 'misplaced';
+  document.querySelectorAll('.log-cell').forEach((el, i) => {
+    el.className = 'log-cell';
+    if (i < step-1) el.classList.add('done');
+    else if (i === step-1) {
+      el.classList.add('active');
+      if (isMis) el.classList.add('mis-mode');
+      el.scrollIntoView({ block:'nearest', behavior:'smooth' });
+    }
+  });
+
+  // progress bar color
+  const pb = document.getElementById('progress');
+  pb.className = 'progress-bar-fill ' + (isMis ? 'mis' : 'man');
+
+  const has = !!solution;
+  document.getElementById('btn-prev').disabled = !has || step === 0;
+  document.getElementById('btn-next').disabled = !has || step === solution.length;
+  document.getElementById('btn-play').disabled = !has || step === solution.length;
+  document.getElementById('btn-play').textContent = playing ? 'PAUSAR' : 'REPRODUCIR';
+
+  const st = document.getElementById('status');
+  const hLabel = isMis ? 'Piezas fuera de lugar' : 'Manhattan';
+  if (!solution) {
+    st.innerHTML = `&gt; Selecciona una heurística y ejecuta [RESOLVER] para iniciar el agente.<span class="cursor"></span>`;
+    st.className = 'status-line';
+  } else if (step === solution.length) {
+    st.innerHTML = `&gt; ÉXITO [${hLabel}] — Resuelto en ${solution.length} pasos. H(n) final: 0.<span class="cursor"></span>`;
+    st.className = 'status-line ok';
+    stopPlay();
+  } else {
+    const next = solution[step]?.dir.toUpperCase() || '—';
+    st.innerHTML = `&gt; [${hLabel}] paso ${step}/${solution.length} — H(n)=${getH(cs)} — próximo: ${next}<span class="cursor"></span>`;
+    st.className = 'status-line';
+  }
+}
+
+function buildLog() {
+  const log = document.getElementById('log');
+  log.innerHTML = '';
+  solution.forEach(({dir}, i) => {
+    const s = document.createElement('span');
+    s.className = 'log-cell';
+    s.textContent = `${String(i+1).padStart(2,'0')}:${dir.toUpperCase().slice(0,3)}`;
+    log.appendChild(s);
+  });
+}
+
+// ── Playback ───────────────────────────────────────────────────
+function startPlay() { if (step === solution.length) return; playing = true; updateUI(); tick(); }
+function stopPlay()  { playing = false; clearTimeout(playTimer); }
+function tick() {
+  if (!playing) return;
+  if (step < solution.length) { step++; updateUI(); playTimer = setTimeout(tick, getSpeed()); }
+  else { stopPlay(); updateUI(); }
+}
+
+// ── Heuristic selector UI ──────────────────────────────────────
+document.querySelectorAll('.h-option').forEach(opt => {
+  opt.addEventListener('click', () => {
+    document.querySelectorAll('.h-option').forEach(o => o.classList.remove('selected'));
+    opt.classList.add('selected');
+    opt.querySelector('input').checked = true;
+    currentHeuristic = opt.querySelector('input').value;
+    // reset solution so user re-runs with new heuristic
+    if (solution) {
+      stopPlay();
+      solution = null; step = 0;
+      document.getElementById('log').innerHTML = '';
+      ['val-total','val-mov'].forEach(id => document.getElementById(id).textContent = '—');
+      document.getElementById('val-paso').textContent = '0';
+      document.getElementById('progress').style.width = '0%';
+      ['btn-prev','btn-next','btn-play'].forEach(id => document.getElementById(id).disabled = true);
+      renderBoard('board-current', INITIAL);
+    }
+    updateCompare(curState());
+    document.getElementById('val-modo').textContent = currentHeuristic === 'manhattan' ? 'MAN' : 'PIE';
+    const hLabel = currentHeuristic === 'manhattan' ? 'Manhattan' : 'Piezas fuera de lugar';
+    document.getElementById('status').innerHTML = `&gt; Heurística cambiada a [${hLabel}]. Ejecuta [RESOLVER].<span class="cursor"></span>`;
+  });
+});
+
+// ── Buttons ────────────────────────────────────────────────────
+document.getElementById('btn-solve').addEventListener('click', () => {
+  stopPlay();
+  const hLabel = currentHeuristic === 'manhattan' ? 'Manhattan' : 'Piezas fuera de lugar';
+  document.getElementById('status').innerHTML = `&gt; Iniciando A* con heurística [${hLabel}]...<span class="cursor"></span>`;
+  setTimeout(() => {
+    solution = aStar(INITIAL);
+    step = 0;
+    buildLog();
+    updateUI();
+  }, 40);
+});
+
+document.getElementById('btn-prev').addEventListener('click', () => { stopPlay(); if (step > 0) { step--; updateUI(); } });
+document.getElementById('btn-next').addEventListener('click', () => { stopPlay(); if (solution && step < solution.length) { step++; updateUI(); } });
+document.getElementById('btn-play').addEventListener('click', () => { if (playing) stopPlay(), updateUI(); else startPlay(); });
+
+document.getElementById('btn-reset').addEventListener('click', () => {
+  stopPlay(); solution = null; step = 0;
+  document.getElementById('log').innerHTML = '';
+  ['val-total','val-mov'].forEach(id => document.getElementById(id).textContent = '—');
+  document.getElementById('val-h').textContent = '—';
+  document.getElementById('val-paso').textContent = '0';
+  document.getElementById('progress').style.width = '0%';
+  ['btn-prev','btn-next','btn-play'].forEach(id => document.getElementById(id).disabled = true);
+  renderBoard('board-current', INITIAL);
+  updateCompare(INITIAL);
+  document.getElementById('status').innerHTML = '&gt; Sistema reiniciado. Listo para nueva ejecución.<span class="cursor"></span>';
+  document.getElementById('status').className = 'status-line';
+});
+
+document.getElementById('speed').addEventListener('input', function() {
+  document.getElementById('speed-label').textContent = this.value + 'ms';
+});
+
+// ── Init ───────────────────────────────────────────────────────
+renderBoard('board-start', INITIAL);
+renderBoard('board-current', INITIAL);
+updateCompare(INITIAL);
+</script>
+</body>
+</html>
